@@ -9,14 +9,72 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --release --target x86_64-pc-windows-msvc
-      - run: cargo build --release --target x86_64-pc-windows-msvc
-      - run: |
-          New-Item -ItemType Directory dist
+
+      - name: Unit tests
+        run: cargo test --release --target x86_64-pc-windows-msvc
+
+      - name: Build
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Verify CLI surface
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'target/x86_64-pc-windows-msvc/release/myproxy.exe'
+          & $exe --help
+          & $exe --version
+          # Selecting nothing must fail loudly rather than start a silent server.
+          & $exe -n 'myproxy-does-not-exist' --dry-run
+          if ($LASTEXITCODE -eq 0) { throw 'dry run with no match should fail' }
+          # A real selection of the current process must be reported by --dry-run.
+          Set-Content no-match.txt -Value ok
+          & $exe -i $PID -p 127.0.0.1:7890 -s --dry-run
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/myproxy.exe dist/
           Copy-Item README.md,Cargo.lock dist/
-          .\dist\myproxy.exe -i $PID -p 127.0.0.1:7890 -s --dry-run
+          # The injectee DLLs must sit next to the CLI; fetch them from the
+          # upstream release the CLI is compatible with.
+          $zip = "$env:RUNNER_TEMP/proxinject.zip"
+          $url = 'https://github.com/PragmaTwice/proxinject/releases/download/v0.5.0-pre/proxinject-v0.5.0-pre-x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:RUNNER_TEMP/proxinject"
+          Get-ChildItem "$env:RUNNER_TEMP/proxinject" -Recurse -Filter 'proxinjectee*.dll' |
+            Copy-Item -Destination dist/
+          Get-ChildItem "$env:RUNNER_TEMP/proxinject" -Recurse -Filter 'wow64-address-dumper.exe' |
+            Copy-Item -Destination dist/
+          Get-ChildItem dist
+
+      - name: End-to-end injection smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Start a long-lived target, inject it, and confirm the injectee connects
+          # back and receives its config.
+          $target = Start-Process -FilePath $env:SystemRoot/System32/notepad.exe -PassThru
+          Start-Sleep -Seconds 2
+          $log = "$env:RUNNER_TEMP/myproxy.log"
+          $proc = Start-Process -FilePath ./dist/myproxy.exe -ArgumentList @(
+            '-n', 'notepad', '-p', '127.0.0.1:7890', '-l'
+          ) -RedirectStandardOutput $log -PassThru
+          try {
+            $connected = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 1
+              $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+              if ($text -match 'established injectee connection') { $connected = $true; break }
+            }
+            Get-Content $log
+            if (-not $connected) { throw 'injectee never connected back' }
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            Stop-Process -Id $target.Id -Force -ErrorAction SilentlyContinue
+          }
+
       - uses: actions/upload-artifact@v4
         with:
-          name: myproxy-cli-compat-windows-x64
+          name: myproxy-cli-windows-x64
           path: dist/
