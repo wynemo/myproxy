@@ -35,7 +35,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/myproxy.exe dist/
-          Copy-Item README.md,Cargo.lock dist/
+          Copy-Item README.md dist/
           # The injectee DLLs must sit next to the CLI; fetch them from the
           # upstream release the CLI is compatible with.
           $zip = "$env:RUNNER_TEMP/proxinject.zip"
