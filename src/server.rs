@@ -220,7 +220,12 @@ impl Server {
                 }
             }
         }
-        if self.sessions.lock().map(|mut s| s.remove(&pid)).unwrap_or(false) {
+        if self
+            .sessions
+            .lock()
+            .map(|mut sessions| sessions.remove(&pid).is_some())
+            .unwrap_or(false)
+        {
             info(&format!("{pid}: closed"));
         }
     }

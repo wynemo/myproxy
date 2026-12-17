@@ -9,7 +9,7 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::{
-    ffi::{c_void, OsStr},
+    ffi::{c_void, OsStr, OsString},
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
@@ -117,9 +117,7 @@ pub fn snapshot() -> Result<Vec<ProcessEntry>> {
             entries.push(ProcessEntry {
                 pid: entry.th32ProcessID,
                 parent: entry.th32ParentProcessID,
-                name: OsStr::from_wide(&entry.szExeFile[..len])
-                    .to_string_lossy()
-                    .into_owned(),
+                name: String::from_utf16_lossy(&entry.szExeFile[..len]),
             });
             // SAFETY: same contract as Process32FirstW.
             if unsafe { Process32NextW(handle.0, &mut entry) } == FALSE {
