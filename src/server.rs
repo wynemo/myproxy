@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn civil_dates() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(20_581), (2026, 5, 9));
+        assert_eq!(civil_from_days(20_581), (2026, 5, 8));
         assert_eq!(civil_from_days(19_723), (2024, 1, 1));
     }
 }

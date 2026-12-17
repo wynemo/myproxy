@@ -311,16 +311,17 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
 
+        // `syscall` belongs to the nested InjecteeConnect message (field 4).
         let mut connect = Vec::new();
         write_uint(&mut connect, 1, 0x1234);
         let mut addr = Vec::new();
         write_bytes(&mut addr, 4, b"example.com");
         write_uint(&mut addr, 3, 443);
         write_bytes(&mut connect, 2, &addr);
+        write_bytes(&mut connect, 4, b"connect");
         let mut syscall = Vec::new();
         write_bytes(&mut syscall, 1, b"connect");
         write_bytes(&mut syscall, 2, &connect);
-        write_bytes(&mut syscall, 4, b"connect");
 
         match InjecteeEvent::decode(&syscall).unwrap() {
             InjecteeEvent::Connect(event) => {
