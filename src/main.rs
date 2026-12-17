@@ -5,10 +5,9 @@ use std::{collections::HashSet, net::SocketAddr, process::Stdio, time::Duration}
 use sysinfo::{Pid, System};
 use tokio::{io::{self, AsyncReadExt, AsyncWriteExt}, net::{TcpListener,TcpStream}, process::Command, time::timeout};
 use tokio_socks::tcp::Socks5Stream;
-mod gui;
 
 #[derive(Parser,Debug)]
-#[command(version,about="Route selected Windows applications through SOCKS5")]
+#[command(version,arg_required_else_help=true,about="Route selected Windows applications through SOCKS5")]
 struct Args {
     #[arg(short='i',long)] pid: Vec<u32>,
     #[arg(short='n',long)] name: Vec<String>,
@@ -54,6 +53,9 @@ async fn run(a:Args)->Result<()> {
     let names=rules(&a.name,&a.name_regexp)?;
     let paths=rules(&a.path,&a.path_regexp)?;
     ensure!(!names.is_empty()||!paths.is_empty()||!a.pid.is_empty()||!a.exec.is_empty(),"select a process");
+    eprintln!("[info] proxy address set to {}", a.proxy);
+    if a.subprocess { eprintln!("[info] subprocess tracking enabled"); }
+    eprintln!("[info] starting Windows redirector (approve UAC if prompted)");
     let listener=TcpListener::bind("127.0.0.1:0").await?;
     let token=*uuid::Uuid::new_v4().as_bytes();
     let mut bridge=Command::new(std::env::current_exe()?.with_file_name("bridge.exe"))
@@ -62,6 +64,7 @@ async fn run(a:Args)->Result<()> {
     input.write_all(format!("{} {}\n",listener.local_addr()?.port(),uuid::Uuid::from_bytes(token).simple()).as_bytes()).await?;
     let mut output=bridge.stdout.take().unwrap();
     ensure!(timeout(Duration::from_secs(60),output.read_u8()).await??==b'!',"bridge startup failed");
+    eprintln!("[info] redirector ready, watching processes. Press Ctrl+C to stop.");
     let mut roots=a.pid.clone();
     let mut launched=None;
     if let Some(exe)=a.exec.first(){
@@ -73,7 +76,7 @@ async fn run(a:Args)->Result<()> {
         launched=Some(child);
     }
     let mut sys=System::new();
-    let mut previous=String::new();
+    let mut previous=HashSet::new();
     let mut tracked=HashSet::new();
     let mut tick=tokio::time::interval(Duration::from_millis(500));
     let permits=std::sync::Arc::new(tokio::sync::Semaphore::new(1024));
@@ -116,13 +119,18 @@ async fn run(a:Args)->Result<()> {
                         if tracked.len()==before {break}
                     }
                 }
-                let mut ids:Vec<_>=tracked.iter().map(|x|x.0.as_u32()).collect();
-                ids.sort();
-                let spec=ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-                if spec!=previous {
-                    eprintln!("Selected PIDs [{spec}]");
+                if tracked!=previous {
+                    let mut ids:Vec<_>=tracked.iter().map(|x|x.0.as_u32()).collect();
+                    ids.sort();
+                    let spec=ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
                     timeout(Duration::from_secs(3),input.write_all(format!("{spec}\n").as_bytes())).await??;
-                    previous=spec;
+                    for &(pid,_) in previous.difference(&tracked) {
+                        eprintln!("[info] {pid}: exited");
+                    }
+                    for &(pid,_) in tracked.difference(&previous) {
+                        eprintln!("[info] {pid}: selected {}",sys.process(pid).unwrap().name());
+                    }
+                    previous.clone_from(&tracked);
                 }
                 if let Some(child)=&mut launched {let _=child.try_wait()?;}
                 if tracked.is_empty() && names.is_empty() && paths.is_empty(){break}
@@ -134,7 +142,6 @@ async fn run(a:Args)->Result<()> {
     Ok(())
 }
 fn main()->Result<()>{
-    if std::env::args_os().len()==1 {return gui::show();}
     tokio::runtime::Runtime::new()?.block_on(run(Args::parse()))
 }
 #[cfg(test)]

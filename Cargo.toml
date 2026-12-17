@@ -11,5 +11,4 @@ sysinfo = "0.30"
 tokio = { version="1", features=["full"] }
 tokio-socks = "0.5"
 uuid = { version="1", features=["v4"] }
-eframe = { version="0.31", default-features=false, features=["glow","default_fonts"] }
 
