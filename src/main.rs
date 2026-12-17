@@ -150,3 +150,40 @@ mod tests{
 }
 
 
+
+#[tokio::test]
+async fn forwards_tcp_via_socks5() -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        let socks = TcpListener::bind("127.0.0.1:0").await?;
+        let proxy = socks.local_addr()?;
+        let local = TcpListener::bind("127.0.0.1:0").await?;
+        let mut app = TcpStream::connect(local.local_addr()?).await?;
+        let (socket, _) = local.accept().await?;
+        let relay_task = tokio::spawn(relay(socket, [7;16], proxy, false));
+
+        app.write_all(&[7;16]).await?;
+        app.write_u32(1234).await?;
+        app.write_all(&[4, 192, 0, 2, 1, 1, 187]).await?;
+        app.write_all(b"ping").await?;
+
+        let (mut peer, _) = socks.accept().await?;
+        let mut greeting = [0;3];
+        peer.read_exact(&mut greeting).await?;
+        assert_eq!(greeting, [5,1,0]);
+        peer.write_all(&[5,0]).await?;
+        let mut request = [0;10];
+        peer.read_exact(&mut request).await?;
+        assert_eq!(request, [5,1,0,1,192,0,2,1,1,187]);
+        peer.write_all(&[5,0,0,1,127,0,0,1,0,80]).await?;
+        let mut payload = [0;4];
+        peer.read_exact(&mut payload).await?;
+        assert_eq!(&payload, b"ping");
+        peer.write_all(b"pong").await?;
+        app.read_exact(&mut payload).await?;
+        assert_eq!(&payload, b"pong");
+        app.shutdown().await?;
+        peer.shutdown().await?;
+        relay_task.await??;
+        Ok::<_,anyhow::Error>(())
+    }).await?
+}
