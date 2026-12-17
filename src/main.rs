@@ -95,7 +95,7 @@ async fn run(a:Args)->Result<()> {
             _=tick.tick()=>{
                 sys=tokio::task::spawn_blocking(move || {sys.refresh_processes();sys}).await?;
                 let allowed=|id:Pid| id.as_u32()>4 && id.as_u32()!=std::process::id() && Some(id.as_u32())!=bridge.id()
-                    && !matches!(sys.process(id).unwrap().name().to_ascii_lowercase().as_str(),"myproxy.exe"|"bridge.exe"|"mitmproxy-windows.exe"|"mitmproxy-redirector.exe");
+                    && !matches!(sys.process(id).unwrap().name().to_ascii_lowercase().as_str(),"myproxy.exe"|"bridge.exe"|"mitmproxy-windows.exe"|"windows-redirector.exe");
                 tracked.retain(|&(id,start)|sys.process(id).is_some_and(|p|p.start_time()==start));
                 for (&id,p) in sys.processes(){
                     if allowed(id) && (roots.contains(&id.as_u32()) || names.iter().any(|r|r.is_match(stem(p.name()))) ||
@@ -148,4 +148,5 @@ mod tests{
         assert!(pattern("[",false).is_err());
     }
 }
+
 
